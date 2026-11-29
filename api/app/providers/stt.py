@@ -26,7 +26,8 @@ the speaker mispronounced, in English>"], "feedback": <feedback object as descri
 
 SEGMENTS_PROMPT = """Transcribe the {language} speech in this audio clip as subtitles.
 - Write exactly what is said, in {language}{script_note}. Do not translate or summarise.
-- One segment per sentence or short phrase, at most about 8 seconds each.
+- One segment per sentence. Start a new segment whenever the speaker changes or stops talking, and keep
+  each one short — under about 5 seconds.
 - start and end are seconds from the start of THIS clip, as precisely as you can.
 - Leave out music, sound effects and silence. If nobody speaks, return no segments.
 Return JSON: {{"segments": [{{"start": 0.0, "end": 2.4, "text": "..."}}]}}"""

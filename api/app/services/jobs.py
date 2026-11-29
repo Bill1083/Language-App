@@ -28,6 +28,7 @@ from ..models import (
     Unit,
     User,
     Video,
+    VideoLine,
 )
 from ..providers.base import ChatMessage, ProviderError
 from ..redis_client import get_redis
@@ -38,7 +39,8 @@ from .course import course_map, upcoming_lessons
 from .kanji import new_kanji_by_lesson, write_hooks
 from .lesson_gen import generate_lesson
 from .reels import build_clips
-from .video_files import VideoFileError, keyframes, process_file, remove_files, video_dir
+from .subtitles import LINES_VERSION, Cue, split_cues
+from .video_files import VideoFileError, keyframes, process_file, remove_files, silences, video_dir
 from .videos import prepare_video
 from .progress import award_xp, check_achievements, local_today, user_tz
 from .text import has_japanese
@@ -115,6 +117,34 @@ async def run_repair_japanese(lesson_ids: list[int]) -> dict[str, int]:
             totals["after"] += result["after"]
     await job_log("japanese_repair", **totals)
     return totals
+
+
+async def run_resplit_video(video_id: int) -> str:
+    """Videos prepared before lines were split into sentences: split them, then prepare again."""
+    async with SessionLocal() as db:
+        video = await db.get(Video, video_id)
+        if video is None or video.status != "ready" or video.lines_version >= LINES_VERSION:
+            return "skip"
+        rows = list(await db.scalars(select(VideoLine).where(VideoLine.video_id == video_id)
+                                     .order_by(VideoLine.idx)))
+        cues = [Cue(r.start_ms, r.end_ms, r.raw) for r in rows]
+        gaps: list[tuple[int, int]] = []
+        if video.source == "file" and video.file_key and "/" in video.file_key:
+            gaps = await silences(video_dir(video_id) / Path(video.file_key).name)
+        split = split_cues(cues, video.language_code, gaps)
+        video.lines_version = LINES_VERSION
+        if len(split) == len(cues):
+            await db.commit()
+            return "unchanged"
+        await db.execute(VideoLine.__table__.delete().where(VideoLine.video_id == video_id))
+        db.add_all(VideoLine(video_id=video_id, idx=i, start_ms=c.start_ms, end_ms=c.end_ms, raw=c.text, words=[])
+                   for i, c in enumerate(split))
+        video.line_count, video.status, video.progress = len(split), "processing", 0
+        await db.commit()
+        await prepare_video(db, AIService(db, user_id=None), video_id)
+    await run_build_clips(video_id)
+    await job_log("video_resplit", video_id=video_id, before=len(cues), after=len(split))
+    return "split"
 
 
 async def run_build_clips(video_id: int) -> int:

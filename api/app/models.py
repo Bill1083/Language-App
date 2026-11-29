@@ -459,6 +459,7 @@ class Video(Base):
     stage: Mapped[str | None] = mapped_column(String(24))  # uploading | repackaging | subtitles | transcribing
     subtitle_source: Mapped[str | None] = mapped_column(String(16))  # file | embedded | transcribed
     clips_version: Mapped[int] = mapped_column(Integer, default=0)  # reels clips cut with this version of the rules
+    lines_version: Mapped[int] = mapped_column(Integer, default=0)  # lines split with this version of the rules
     added_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = _now_col()
     lines: Mapped[list["VideoLine"]] = relationship(

@@ -29,6 +29,7 @@ DEFAULT_USER_SETTINGS: dict[str, Any] = {
     "onboarded": False, "voice_notice_seen": False,
     "video_subtitles": "full", "video_autopause": False,  # Watch: subtitle level and pause after each line
     "reels_difficulty": "level",  # Reels: easier | level | harder | challenge
+    "saved_words_per_day": 3,  # new review cards a day from words saved in videos, reels and chats
 }
 
 

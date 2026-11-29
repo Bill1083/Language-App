@@ -222,6 +222,11 @@ export default function ProfilePage() {
             {[5, 10, 15, 20, 30, 50].map((v) => <option key={v} value={v}>{v}</option>)}
           </Select>
         </Row>
+        <Row label="Saved words per day" hint="New cards a day from words you save in videos, reels and chats — on top of your course words.">
+          <Select className="sm:w-28" value={s.saved_words_per_day ?? 3} aria-label="Saved words per day" onChange={(e) => set({ saved_words_per_day: Number(e.target.value) })}>
+            {[0, 1, 3, 5, 10, 15].map((v) => <option key={v} value={v}>{v}</option>)}
+          </Select>
+        </Row>
       </Section>
 
       <Section title="Voice & sound">

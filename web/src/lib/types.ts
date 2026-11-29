@@ -22,6 +22,7 @@ export type UserSettings = {
   video_subtitles: "full" | "kana" | "text";
   video_autopause: boolean;
   reels_difficulty: ReelsDifficulty;
+  saved_words_per_day: number;
 };
 
 export type ReelsDifficulty = "easier" | "level" | "harder" | "challenge";

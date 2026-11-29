@@ -15,12 +15,12 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import get_settings
 from ..models import Video, VideoLine
-from .subtitles import Cue, SubtitleError, parse
+from .subtitles import LINES_VERSION, Cue, SubtitleError, parse, split_cues
 
 log = logging.getLogger("parlo.video_files")
 
@@ -131,6 +131,28 @@ def subtitle_stream(info: dict[str, Any], lang: str) -> dict[str, Any] | None:
     return None
 
 
+async def silences(path: Path) -> list[tuple[int, int]]:
+    """Pauses in the speech (ms): where a line can end. Music under the dialogue can hide
+    them, so callers fall back to timing by text length."""
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-v", "info", "-nostats", "-i", str(path), "-vn", "-af", "silencedetect=noise=-32dB:d=0.25",
+        "-f", "null", "-", stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+    try:
+        _, err = await asyncio.wait_for(proc.communicate(), 600)
+    except TimeoutError:
+        proc.kill()
+        return []
+    out, start = [], None
+    for line in err.decode(errors="replace").splitlines():
+        if "silence_start:" in line:
+            start = float(line.rsplit("silence_start:", 1)[1].split()[0])
+        elif "silence_end:" in line and start is not None:
+            end = float(line.rsplit("silence_end:", 1)[1].split()[0])
+            out.append((int(start * 1000), int(end * 1000)))
+            start = None
+    return out
+
+
 async def keyframes(path: Path) -> list[int]:
     """Keyframe times in ms, read from the container without decoding. Encoders put a
     keyframe at each cut in the picture, so these mark possible scene changes."""
@@ -233,11 +255,11 @@ async def process_file(db: AsyncSession, ai: Any, video_id: int) -> Video:
     await _run("ffmpeg", "-v", "error", "-y", "-ss", str(min(5.0, seconds / 3)), "-i", str(target),
                "-frames:v", "1", "-vf", "scale=640:-2", str(folder / "poster.jpg"), timeout=120)
 
-    has_lines = bool(await db.scalar(select(func.count()).select_from(VideoLine)
-                                     .where(VideoLine.video_id == video_id)))
-    if not has_lines:
+    attached = list(await db.scalars(select(VideoLine).where(VideoLine.video_id == video_id)
+                                     .order_by(VideoLine.idx)))
+    cues: list[Cue] = [Cue(r.start_ms, r.end_ms, r.raw) for r in attached]
+    if not cues:
         await step("subtitles")
-        cues: list[Cue] = []
         track = subtitle_stream(info, video.language_code)
         if track is not None:
             ext = "ass" if track.get("codec_name") in ("ass", "ssa") else "srt"
@@ -261,9 +283,12 @@ async def process_file(db: AsyncSession, ai: Any, video_id: int) -> Video:
             video.subtitle_source = "transcribed"
             if not cues:
                 raise VideoFileError("No speech was found in this video.")
-        db.add_all(VideoLine(video_id=video_id, idx=i, start_ms=c.start_ms, end_ms=c.end_ms, raw=c.text, words=[])
-                   for i, c in enumerate(cues))
-        video.line_count = len(cues)
+    # one sentence per line, cut where the speaker pauses
+    cues = split_cues(cues, video.language_code, await silences(target))
+    await db.execute(delete(VideoLine).where(VideoLine.video_id == video_id))
+    db.add_all(VideoLine(video_id=video_id, idx=i, start_ms=c.start_ms, end_ms=c.end_ms, raw=c.text, words=[])
+               for i, c in enumerate(cues))
+    video.line_count, video.lines_version = len(cues), LINES_VERSION
     if source != target:
         source.unlink(missing_ok=True)
     video.file_key = f"{video_id}/{target.name}"

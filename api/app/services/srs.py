@@ -217,6 +217,15 @@ async def ensure_kanji_cards(db: AsyncSession, user_id: int) -> int:
     return added
 
 
+# Words the learner saved themselves (videos, reels, chats, the word list) rather than met in the
+# course. They join reviews on their own small daily allowance, so they never crowd out lessons.
+SAVED_SOURCES = ("video", "conversation", "manual")
+
+
+def saved_card():
+    return and_(SrsCard.source.in_(SAVED_SOURCES), SrsCard.card_type != "mistake")
+
+
 def _is_new(card: SrsCard) -> bool:
     return not (card.fsrs_state_json or {}).get("reps")
 
@@ -224,38 +233,53 @@ def _is_new(card: SrsCard) -> bool:
 async def queue(db: AsyncSession, user: User, lang: str, *, limit: int = 50, mistakes_only: bool = False
                 ) -> tuple[list[SrsCard], dict[str, int]]:
     now = datetime.now(UTC)
-    new_limit = int((user.settings_json or {}).get("new_cards_per_day", 15))
+    settings = user.settings_json or {}
+    new_limit = int(settings.get("new_cards_per_day", 15))
+    saved_limit = int(settings.get("saved_words_per_day", 3))
     today = local_today(user).isoformat()
+    introduced_today = and_(SrsCard.user_id == user.id, SrsCard.language_code == lang,
+                            SrsCard.fsrs_state_json["introduced_on"].astext == today)
     introduced = await db.scalar(select(func.count()).select_from(SrsCard).where(
-        SrsCard.user_id == user.id, SrsCard.language_code == lang,
-        SrsCard.fsrs_state_json["introduced_on"].astext == today)) or 0
+        introduced_today, ~saved_card())) or 0
+    introduced_saved = await db.scalar(select(func.count()).select_from(SrsCard).where(
+        introduced_today, saved_card())) or 0
     new_allowed = max(0, new_limit - introduced)
+    saved_allowed = max(0, saved_limit - introduced_saved)
 
     base = [SrsCard.user_id == user.id, SrsCard.language_code == lang, SrsCard.suspended.is_(False)]
     if mistakes_only:
         base.append(SrsCard.card_type == "mistake")
     started = SrsCard.fsrs_state_json["reps"].isnot(None)
     due_filter = and_(*base, started, SrsCard.due_at <= now)
-    new_filter = and_(*base, ~started)
+    new_filter = and_(*base, ~started, SrsCard.due_at <= now)  # a snoozed new card waits too
 
     due_count = await db.scalar(select(func.count()).select_from(SrsCard).where(due_filter)) or 0
     new_mistakes = await db.scalar(select(func.count()).select_from(SrsCard).where(
         new_filter, SrsCard.card_type == "mistake")) or 0
     new_vocab = await db.scalar(select(func.count()).select_from(SrsCard).where(
-        new_filter, SrsCard.card_type != "mistake")) or 0
+        new_filter, SrsCard.card_type != "mistake", ~saved_card())) or 0
+    new_saved = await db.scalar(select(func.count()).select_from(SrsCard).where(new_filter, saved_card())) or 0
+    saved_waiting = await db.scalar(select(func.count(func.distinct(SrsCard.vocab_item_id))).where(
+        and_(*base, ~started), saved_card())) or 0
     due = list(await db.scalars(select(SrsCard).where(due_filter).order_by(SrsCard.due_at).limit(limit)))
     room = max(0, limit - len(due))
     # New mistake cards are never capped; new vocab cards are, recognition before production.
     fresh = list(await db.scalars(
         select(SrsCard).where(new_filter, SrsCard.card_type == "mistake").order_by(SrsCard.id).limit(room)))
+    priority = case((SrsCard.card_type.in_(["kana", "recognize"]), 0), (SrsCard.card_type == "produce", 2), else_=1)
     vocab_cap = min(room - len(fresh), new_allowed) if not mistakes_only else 0
     if vocab_cap > 0:
-        priority = case((SrsCard.card_type.in_(["kana", "recognize"]), 0), (SrsCard.card_type == "produce", 2), else_=1)
         fresh += list(await db.scalars(
-            select(SrsCard).where(new_filter, SrsCard.card_type != "mistake")
+            select(SrsCard).where(new_filter, SrsCard.card_type != "mistake", ~saved_card())
             .order_by(priority, SrsCard.created_at, SrsCard.id).limit(vocab_cap)))
-    new_available = new_mistakes + (0 if mistakes_only else min(new_vocab, new_allowed))
-    counts = {"due": due_count, "new": new_available, "new_vocab_total": new_vocab, "mistakes_new": new_mistakes}
+    saved_cap = min(room - len(fresh), saved_allowed) if not mistakes_only else 0
+    if saved_cap > 0:  # oldest saved words first, recognition before typing them
+        fresh += list(await db.scalars(
+            select(SrsCard).where(new_filter, saved_card())
+            .order_by(priority, SrsCard.created_at, SrsCard.id).limit(saved_cap)))
+    new_available = new_mistakes + (0 if mistakes_only else min(new_vocab, new_allowed) + min(new_saved, saved_allowed))
+    counts = {"due": due_count, "new": new_available, "new_vocab_total": new_vocab, "mistakes_new": new_mistakes,
+              "saved_waiting": saved_waiting, "saved_per_day": saved_limit}
     return due + fresh, counts
 
 

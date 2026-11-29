@@ -144,13 +144,14 @@ function VideoWords({ videoId, lines, lang }: { videoId: number; lines: VideoLin
     return [...seen.values()];
   }, [lines]);
   const [picked, setPicked] = React.useState<Set<string>>(new Set());
-  React.useEffect(() => setPicked(new Set(words.slice(0, 15).map((w) => w.word))), [words]);
+  // nothing ticked up front: saved words join reviews a few a day, so pick only the ones you want
+  React.useEffect(() => setPicked(new Set()), [words]);
   const [added, setAdded] = React.useState<number[] | null>(null);
   const add = useMutation({
     mutationFn: () => post<{ vocab_ids: number[] }>(`/videos/${videoId}/words`, { words: words.filter((w) => picked.has(w.word)) }),
     onSuccess: (r) => {
       setAdded(r.vocab_ids);
-      toast.success(`${r.vocab_ids.length} words added to your review deck`);
+      toast.success(`${r.vocab_ids.length} words saved — they'll join your reviews a few a day`);
     },
     onError: (e) => toast.error(errorMessage(e)),
   });
@@ -160,7 +161,7 @@ function VideoWords({ videoId, lines, lang }: { videoId: number; lines: VideoLin
       <div className="flex items-center justify-between gap-3 p-4 pb-3">
         <div>
           <h2 className="font-bold">Words from this video</h2>
-          <p className="text-sm text-muted-foreground">Pick the ones you want to learn.</p>
+          <p className="text-sm text-muted-foreground">Pick the ones you want — they join your reviews a few a day.</p>
         </div>
         <button type="button" className="shrink-0 text-sm font-semibold text-primary-strong hover:underline"
           onClick={() => setPicked(picked.size === words.length ? new Set() : new Set(words.map((w) => w.word)))}>
@@ -189,7 +190,7 @@ function VideoWords({ videoId, lines, lang }: { videoId: number; lines: VideoLin
       </ul>
       <div className="grid gap-2 border-t p-3 sm:grid-cols-2">
         <Button variant="outline" disabled={!picked.size} loading={add.isPending} onClick={() => add.mutate()}>
-          Add {picked.size} to my deck
+          Save {picked.size} {picked.size === 1 ? "word" : "words"}
         </Button>
         <Button disabled={!added?.length} onClick={() => router.push(`/practice-type?vocab=${added!.join(",")}`)}>
           Practise them now

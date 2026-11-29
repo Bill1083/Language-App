@@ -129,3 +129,83 @@ def parse(data: bytes, filename: str = "") -> list[Cue]:
     for c in cues:
         c.text = c.text[:MAX_LINE_CHARS]
     return cues
+
+
+# ---------------------------------------------------------------- one sentence per line
+
+LINES_VERSION = 1  # bump when splitting changes: existing videos are re-split and re-prepared
+MAX_CHARS = {"ja": 24}  # longer lines are split at a comma; other languages: DEFAULT_MAX_CHARS
+DEFAULT_MAX_CHARS = 80
+MIN_PIECE = 4  # never leave a scrap like 「ね。」 on its own
+_ENDS = re.compile(r"[。！？!?…]+[」』）)\"']*|(?<=[a-zà-ÿ\d])[.]+[\"')]*(?=\s)", re.I)
+_COMMAS = re.compile(r"[、，,；;：:]")
+
+
+def _sentences(text: str) -> list[str]:
+    parts, last = [], 0
+    for m in _ENDS.finditer(text):
+        parts.append(text[last:m.end()])
+        last = m.end()
+    parts.append(text[last:])
+    return [p.strip() for p in parts if p.strip()]
+
+
+def _shorten(text: str, limit: int) -> list[str]:
+    """Split an over-long sentence at the comma nearest its middle (repeatedly)."""
+    if len(text) <= limit:
+        return [text]
+    cuts = [m.end() for m in _COMMAS.finditer(text) if MIN_PIECE <= m.end() <= len(text) - MIN_PIECE]
+    if not cuts and " " in text.strip():
+        cuts = [m.end() for m in re.finditer(r"\s+", text) if MIN_PIECE <= m.end() <= len(text) - MIN_PIECE]
+    if not cuts:
+        return [text]
+    cut = min(cuts, key=lambda c: abs(c - len(text) / 2))
+    return _shorten(text[:cut].strip(), limit) + _shorten(text[cut:].strip(), limit)
+
+
+def _merge_scraps(parts: list[str]) -> list[str]:
+    out: list[str] = []
+    for p in parts:
+        if out and (len(p) < MIN_PIECE or len(out[-1]) < MIN_PIECE):
+            out[-1] = f"{out[-1]}{'' if re.search(r'[぀-ヿ一-鿿]', p) else ' '}{p}".strip()
+        else:
+            out.append(p)
+    return out
+
+
+def split_cues(cues: list[Cue], lang: str, silences: list[tuple[int, int]] | None = None) -> list[Cue]:
+    """One sentence per line, so "pause after each line" pauses after each sentence.
+
+    A cue with several sentences (or one very long one) is split. Where the audio could be
+    analysed (`silences`, ms), each cut goes in the pause nearest to where the text says it
+    should be; otherwise the time is shared out by length of text."""
+    limit = MAX_CHARS.get(lang, DEFAULT_MAX_CHARS)
+    silences = silences or []
+    out: list[Cue] = []
+    for cue in cues:
+        parts = _merge_scraps([piece for s in _sentences(cue.text) for piece in _shorten(s, limit)])
+        if len(parts) <= 1:
+            out.append(cue)
+            continue
+        total = sum(len(p) for p in parts)
+        length = cue.end_ms - cue.start_ms
+        start, done = cue.start_ms, 0
+        for k, part in enumerate(parts):
+            done += len(part)
+            if k == len(parts) - 1:
+                out.append(Cue(start, cue.end_ms, part))
+                break
+            guess = cue.start_ms + length * done // total
+            # a pause inside the cue near the guess: speech stops there
+            near = [s for s in silences if start + 300 < s[0] and s[1] < cue.end_ms - 300
+                    and abs((s[0] + s[1]) // 2 - guess) <= length // 4]
+            if near:
+                gap = min(near, key=lambda s: abs((s[0] + s[1]) // 2 - guess))
+                end, nxt = gap[0], gap[1]
+            else:
+                end = nxt = guess
+            if end - start < 400:  # too short to be a line of its own
+                end = nxt = start + 400
+            out.append(Cue(start, end, part))
+            start = nxt
+    return out

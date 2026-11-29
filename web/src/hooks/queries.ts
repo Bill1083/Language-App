@@ -18,7 +18,10 @@ export function useCourse(lang: Lang | null) {
   return useQuery({ queryKey: ["course", lang], queryFn: () => get<Course>(`/course/${lang}`), enabled: !!lang });
 }
 
-export type DeckStats = { counts: { due: number; new: number; mistakes_new: number }; total: number; mistakes: number; forecast: number[] };
+export type DeckStats = {
+  counts: { due: number; new: number; mistakes_new: number; saved_waiting?: number; saved_per_day?: number };
+  total: number; mistakes: number; forecast: number[];
+};
 
 export function useDeckStats(lang: Lang | null) {
   return useQuery({

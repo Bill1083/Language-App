@@ -1,6 +1,6 @@
 "use client";
 
-import { Brain, ChevronDown, CircleAlert, Dumbbell, Layers, Play, Sparkles } from "lucide-react";
+import { Bookmark, Brain, ChevronDown, CircleAlert, Dumbbell, Layers, Play, Sparkles } from "lucide-react";
 import Link from "next/link";
 import * as React from "react";
 
@@ -148,6 +148,21 @@ export default function ReviewPage() {
       </Card>
 
       <Card className="flex items-center gap-4 p-5">
+        <span className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-muted text-foreground">
+          <Bookmark className="size-6" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="font-bold">Your cards</p>
+          <p className="text-sm text-muted-foreground">
+            {data.counts.saved_waiting
+              ? `${data.counts.saved_waiting} saved words waiting · ${data.counts.saved_per_day ?? 3} a day`
+              : "Snooze or remove words you don't want yet."}
+          </p>
+        </div>
+        <Button asChild variant="outline"><Link href="/review/cards">Manage</Link></Button>
+      </Card>
+
+      <Card className="flex items-center gap-4 p-5">
         <span className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-danger-soft text-danger">
           <CircleAlert className="size-6" />
         </span>
@@ -181,8 +196,8 @@ export default function ReviewPage() {
 
       <p className="flex items-start gap-2 text-sm text-muted-foreground">
         <Brain className="mt-0.5 size-4 shrink-0" />
-        Words join your deck when you finish a lesson, or when you add them from a conversation or the word list. New
-        cards per day can be changed in Settings.
+        Words join your deck when you finish a lesson. Words you save from videos, reels and chats wait in line and join
+        a few a day. Both daily amounts can be changed in Settings.
       </p>
     </div>
   );

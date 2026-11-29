@@ -23,6 +23,10 @@ async def repair_japanese(ctx, lesson_ids: list[int]) -> dict:
     return await jobs.run_repair_japanese(lesson_ids)
 
 
+async def resplit_video(ctx, video_id: int) -> str:
+    return await jobs.run_resplit_video(video_id)
+
+
 async def build_clips(ctx, video_id: int) -> int:
     return await jobs.run_build_clips(video_id)
 
@@ -75,6 +79,7 @@ class WorkerSettings:
     functions = [generate_lesson, precache_lesson_audio, pregenerate, analyze_turn, summarize_conversation,
                  kanji_hooks, func(process_video, timeout=1800),
                  func(process_video_file, timeout=3600), build_clips,
+                 func(resplit_video, timeout=1800),
                  func(repair_japanese, timeout=3600)]  # long videos take a while
     cron_jobs = [
         cron(cleanup_recordings, hour={3}, minute={17}),

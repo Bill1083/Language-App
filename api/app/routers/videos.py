@@ -16,7 +16,7 @@ from ..services.jobs import enqueue
 from ..services.languages import LANGUAGES
 from ..services.reels import DIFFICULTIES, mark_seen, videos_needing_clips
 from ..services.reels import feed as reels_feed
-from ..services.subtitles import SubtitleError, parse
+from ..services.subtitles import LINES_VERSION, SubtitleError, parse, split_cues
 from ..services.video_files import (
     ACCEPTED,
     CHUNK_BYTES,
@@ -246,6 +246,9 @@ async def list_videos(user: CurrentUser, db: Db, lang: str | None = None) -> lis
     if lang:
         q = q.where(Video.language_code == lang)
     videos = list(await db.scalars(q))
+    for v in videos:  # prepared before lines were one sentence each: split and prepare again
+        if v.status == "ready" and v.lines_version < LINES_VERSION:
+            await enqueue("resplit_video", v.id, job_id=f"resplit-{v.id}")
     positions = dict((await db.execute(select(VideoProgress.video_id, VideoProgress.position_ms).where(
         VideoProgress.user_id == user.id))).all())
     return [video_json(v, user, positions.get(v.id)) for v in videos]
@@ -263,7 +266,7 @@ async def add_youtube(user: CurrentUser, db: Db, url: str = Form(...), lang: str
     if len(data) > MAX_SUBTITLE_BYTES:
         raise HTTPException(400, "That subtitle file is over 2 MB — is it really a subtitle file?")
     try:
-        cues = parse(data, subtitles.filename or "")
+        cues = split_cues(parse(data, subtitles.filename or ""), lang)  # one sentence per line
     except SubtitleError as e:
         raise HTTPException(400, str(e)) from e
     info = await youtube_info(vid)
@@ -271,7 +274,7 @@ async def add_youtube(user: CurrentUser, db: Db, url: str = Form(...), lang: str
         raise HTTPException(400, "This video's owner doesn't allow it to be played in other apps.")
     video = Video(language_code=lang, title=(title or "").strip()[:200] or info["title"] or "YouTube video",
                   source="youtube", youtube_id=vid, duration_s=cues[-1].end_ms // 1000, status="pending",
-                  subtitle_source="file",
+                  subtitle_source="file", lines_version=LINES_VERSION,
                   line_count=len(cues), added_by=user.id)
     db.add(video)
     await db.flush()

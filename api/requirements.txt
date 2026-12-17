@@ -129,6 +129,8 @@ redis==5.3.1
     #   arq
 requests==2.34.2
     # via pywebpush
+resvg-py==0.5.0
+    # via -r requirements.in
 sqlalchemy==2.1.6
     # via
     #   -r requirements.in

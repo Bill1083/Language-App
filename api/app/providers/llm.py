@@ -65,6 +65,15 @@ class LLMProvider:
 
     supports_audio = False
 
+    async def complete_streamed(self, *, model, messages, system=None, json_mode=False, temperature=0.7,
+                                max_tokens=1024, thinking=None) -> LLMResult:
+        """`complete` over a streaming request. Long answers (a minute or more) keep the connection
+        busy this way; some networks cut a plain request that sends nothing back for 60 s."""
+        usage = Usage()
+        parts = [c async for c in self.stream(model=model, messages=messages, usage=usage, system=system,
+                                               temperature=temperature, max_tokens=max_tokens, thinking=thinking)]
+        return LLMResult(text="".join(parts), model=model, provider=self.name, usage=usage)
+
     async def complete_audio(
         self, *, model: str, prompt: str, audio: bytes, mime: str, json_mode: bool = False, system: str | None = None,
         thinking: str | None = "low",
@@ -144,9 +153,12 @@ class GeminiLLM(LLMProvider):
             raise ProviderError(f"Gemini returned no text ({reason})", retryable=True)
         return LLMResult(text=text, model=model, provider=self.name, usage=self._usage(data.get("usageMetadata")))
 
-    async def stream(self, *, model, messages, usage, system=None, temperature=0.8, max_tokens=600, thinking=None):
+    async def stream(self, *, model, messages, usage, system=None, temperature=0.8, max_tokens=600, thinking=None,
+                     include_thoughts=False):
         self._require_key()
         body = self._body(self._contents(messages), system, False, temperature, max_tokens, thinking)
+        if thinking and include_thoughts:  # thought summaries arrive while it thinks (not yielded as text)
+            body["generationConfig"]["thinkingConfig"]["includeThoughts"] = True
         url = self._url(model, "streamGenerateContent") + "?alt=sse"
         async with self.client.stream("POST", url, headers=self._headers(), json=body) as resp:
             if resp.status_code >= 400:
@@ -165,6 +177,16 @@ class GeminiLLM(LLMProvider):
                 text = self._text(chunk)
                 if text:
                     yield text
+
+    async def complete_streamed(self, *, model, messages, system=None, json_mode=False, temperature=0.7,
+                                max_tokens=1024, thinking=None) -> LLMResult:
+        """Streams with thought summaries switched on, so bytes keep arriving during a long think:
+        without them a request that thinks for over a minute can be cut off as idle."""
+        usage = Usage()
+        parts = [c async for c in self.stream(model=model, messages=messages, usage=usage, system=system,
+                                               temperature=temperature, max_tokens=max_tokens, thinking=thinking,
+                                               include_thoughts=True)]
+        return LLMResult(text="".join(parts), model=model, provider=self.name, usage=usage)
 
     async def complete_audio(self, *, model, prompt, audio, mime, json_mode=False, system=None, thinking="low"):
         self._require_key()

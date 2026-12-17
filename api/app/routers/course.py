@@ -29,6 +29,7 @@ from ..services.jobs import enqueue
 from ..services.languages import level_index
 from ..services.progress import XP, award_xp, check_achievements, grant_and_describe
 from ..services.kanji import intro_cards, place_intro_cards
+from ..services.kanji_art import auto_draw, missing_art
 from ..services.srs import add_mistake_card, learn_kana, learn_kanji, learn_vocab, lesson_words
 from ..services.text import strip_ruby
 
@@ -108,6 +109,9 @@ async def get_lesson(lesson_id: int, user: CurrentUser, db: Db, response: Respon
         exercises = place_intro_cards(exercises, cards)
         if need_hooks:
             await enqueue("kanji_hooks", need_hooks, job_id=f"kanji-hooks-{lesson.id}")
+        main = [c["char"] for c in cards if c["type"] == "kanji_intro"]
+        if main and await auto_draw(db) and (todo := await missing_art(db, main)):
+            await enqueue("kanji_art", todo, job_id=f"kanji-art-{lesson.id}")
     return meta | {
         "content": lesson.content_json,
         "exercises": exercises,

@@ -266,6 +266,9 @@ export default function ProfilePage() {
               <Segmented size="sm" className="w-full sm:w-auto" value={s.romaji} onChange={(v) => set({ romaji: v })} ariaLabel="Romaji"
                 options={[{ value: "auto", label: "Auto" }, { value: "on", label: "On" }, { value: "off", label: "Off" }]} />
             </Row>
+            <Row inline label="Kanji animations" hint="New kanji write themselves stroke by stroke, then their memory picture moves gently." htmlFor="kanji-animations">
+              <Switch id="kanji-animations" checked={s.kanji_animations !== false} onCheckedChange={(c) => set({ kanji_animations: c })} />
+            </Row>
           </>
         )}
       </Section>

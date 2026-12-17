@@ -5,7 +5,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import case, delete, func, select
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.orm import selectinload
 
 from ..config import get_settings
@@ -16,6 +16,7 @@ from ..models import (
     ContentFlag,
     Exercise,
     Invite,
+    Kanji,
     Lesson,
     Level,
     Unit,
@@ -33,6 +34,8 @@ from ..services.ai import AIService, clear_overloaded
 from ..services.audio_cache import audio_url, tts_key
 from ..services.jobs import JOB_LOG, enqueue
 from ..services.ja_check import check_lesson, issues_json
+from ..services.kanji import new_kanji_by_lesson
+from ..services.kanji_art import auto_draw, set_auto_draw, stroke_paths
 from ..services.lesson_gen import generate_placement_bank, japanese_lessons, save_content, saved_content
 from ..services.pricing import pricing_table
 from ..services.runtime_config import OVERRIDABLE, PROVIDER_KEY_ENV, get_ai_config, mask
@@ -358,6 +361,77 @@ async def japanese_repair(body: RepairIn, admin: AdminUser, db: Db) -> dict[str,
     if ids:
         await enqueue("repair_japanese", ids, job_id="repair-japanese")
     return {"queued": len(ids)}
+
+
+async def course_kanji(db) -> list[dict[str, Any]]:
+    """Every kanji the Japanese course introduces, in course order, with its level and
+    whether its lesson has been generated (i.e. someone has reached it)."""
+    by_lesson = await new_kanji_by_lesson(db)
+    rows = (await db.execute(
+        select(Lesson.id, Lesson.status, Level.cefr, Level.order, Unit.order, Lesson.order)
+        .join(Unit, Unit.id == Lesson.unit_id).join(Level, Level.id == Unit.level_id)
+        .where(Lesson.id.in_(list(by_lesson))))).all()
+    out = []
+    for lesson_id, status, cefr, *_ in sorted(rows, key=lambda r: (r[3], r[4], r[5])):
+        out += [{"char": c, "cefr": cefr, "reached": status == "ready"} for c in by_lesson[lesson_id]]
+    return out
+
+
+@router.get("/kanji-art")
+async def kanji_art_overview(admin: AdminUser, db: Db) -> dict[str, Any]:
+    course = await course_kanji(db)
+    rows = {k.char: k for k in await db.scalars(select(Kanji).where(Kanji.char.in_([c["char"] for c in course])))}
+    items, counts = [], {"ready": 0, "drawing": 0, "failed": 0, "none": 0}
+    for c in course:
+        k = rows.get(c["char"])
+        status = k.art_status if k else "none"
+        counts[status] = counts.get(status, 0) + 1
+        items.append({**c, "meaning": ", ".join((k.meanings if k else [])[:2]), "status": status,
+                      "hook": k.hook if k else None, "has_strokes": bool(stroke_paths(c["char"])),
+                      "score": k.art_score if k else None, "note": k.art_note if k else None,
+                      "scene": f"/api/v1/kanji/ja/{k.char}/scene.svg?v={k.art_version}" if k and k.art_svg else None})
+    spent = await db.scalar(select(func.coalesce(func.sum(AiUsage.est_cost), 0)).where(AiUsage.task == "kanji_art"))
+    drawings = await db.scalar(select(func.coalesce(func.sum(Kanji.art_version), 0)))
+    todo = sum(1 for i in items if i["status"] != "ready")
+    todo_reached = sum(1 for i in items if i["status"] != "ready" and i["reached"])
+    per = float(spent) / drawings if drawings else None
+    return {"auto": await auto_draw(db), "counts": counts, "items": items, "total": len(items),
+            "spent": round(float(spent), 4), "per_kanji": round(per, 4) if per else None,
+            "todo": todo, "todo_reached": todo_reached}
+
+
+class ArtAutoIn(BaseModel):
+    on: bool
+
+
+@router.post("/kanji-art/auto")
+async def kanji_art_auto(body: ArtAutoIn, admin: AdminUser, db: Db) -> dict[str, bool]:
+    await set_auto_draw(db, body.on)
+    return {"auto": body.on}
+
+
+class ArtDrawIn(BaseModel):
+    chars: list[str] | None = Field(default=None, max_length=3000)  # default: every reached kanji without one
+    force: bool = False  # redraw even if a scene exists
+    feedback: str | None = Field(default=None, max_length=500)  # what to change (redrawing one kanji)
+
+
+@router.post("/kanji-art/draw")
+async def kanji_art_draw(body: ArtDrawIn, admin: AdminUser, db: Db) -> dict[str, int]:
+    chars = body.chars
+    if chars is None:
+        course = await course_kanji(db)
+        ready = set(await db.scalars(select(Kanji.char).where(Kanji.art_status.in_(["ready", "drawing"]))))
+        chars = [c["char"] for c in course if c["reached"] and c["char"] not in ready]
+    chars = [c for c in dict.fromkeys(chars) if len(c) == 1 and stroke_paths(c)]
+    if body.force and chars:
+        await db.execute(update(Kanji).where(Kanji.char.in_(chars)).values(art_status="drawing"))
+        await db.commit()
+    for i in range(0, len(chars), 20):  # several small jobs so one slow batch doesn't block the rest
+        batch = chars[i:i + 20]
+        await enqueue("kanji_art", batch, body.force, (body.feedback or "").strip() or None,
+                      job_id=f"kanji-art-admin-{ord(batch[0])}-{int(body.force)}-{int(bool(body.feedback))}")
+    return {"queued": len(chars)}
 
 
 @router.get("/lessons/{lesson_id}")

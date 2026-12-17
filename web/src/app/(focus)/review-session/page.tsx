@@ -12,6 +12,7 @@ import { KanjiReadings, KanjiWords } from "@/components/lesson/cards";
 import { RubyText } from "@/components/ruby-text";
 import { TargetInput } from "@/components/target-input";
 import { Button } from "@/components/ui/button";
+import { KanjiStage } from "@/components/kanji-stage";
 import { Badge, Card, Kbd, Progress, Skeleton } from "@/components/ui/primitives";
 import { GenderBadge } from "@/components/word-popover";
 import { useQueue } from "@/hooks/queries";
@@ -100,6 +101,7 @@ function Back({ card, lang, verdict }: { card: SrsCard; lang: Lang; verdict: str
   if (card.card_type === "kanji_char") {
     return (
       <div className="flex flex-col items-center gap-3">
+        <KanjiStage char={card.front.char} autoPlay={false} className="w-52 sm:w-56" />
         <p className="text-3xl font-black">{(b.meanings ?? []).join(", ")}</p>
         <KanjiReadings on={b.on} kun={b.kun} />
         {b.hook && <p className="max-w-sm text-center text-sm text-muted-foreground">{b.hook}</p>}

@@ -36,7 +36,8 @@ from . import conversation as convsvc
 from .ai import AIService, BudgetExceeded
 from .audio_cache import tts_key
 from .course import course_map, upcoming_lessons
-from .kanji import new_kanji_by_lesson, write_hooks
+from .kanji import intro_cards, new_kanji_by_lesson, write_hooks
+from .kanji_art import auto_draw, draw_scene, missing_art
 from .lesson_gen import generate_lesson
 from .reels import build_clips
 from .subtitles import LINES_VERSION, Cue, split_cues
@@ -93,6 +94,20 @@ async def run_generate_lesson(lesson_id: int, force: bool = False, user_id: int 
     if new:
         await enqueue("kanji_hooks", new, job_id=f"kanji-hooks-{lesson_id}")
     return "ok"
+
+
+async def queue_lesson_art(lesson_id: int) -> None:
+    """Draw the animated scenes for a lesson's main "New kanji" cards (when drawing is switched on)."""
+    async with SessionLocal() as db:
+        if not await auto_draw(db):
+            return
+        lesson = await db.get(Lesson, lesson_id)
+        if lesson is None:
+            return
+        cards, _ = await intro_cards(db, lesson)
+        chars = await missing_art(db, [c["char"] for c in cards if c["type"] == "kanji_intro"])
+    if chars:
+        await enqueue("kanji_art", chars, job_id=f"kanji-art-{lesson_id}")
 
 
 async def run_repair_japanese(lesson_ids: list[int]) -> dict[str, int]:
@@ -222,6 +237,25 @@ async def run_kanji_hooks(chars: list[str]) -> int:
     return written
 
 
+async def run_kanji_art(chars: list[str], force: bool = False, feedback: str | None = None) -> int:
+    """Draw kanji scenes one at a time (skipping ones already drawn unless forced)."""
+    drawn = 0
+    for ch in chars:
+        async with SessionLocal() as db:
+            if not force and not await missing_art(db, [ch]):
+                continue
+            try:
+                await draw_scene(db, AIService(db, user_id=None), ch, feedback=feedback)
+                drawn += 1
+            except BudgetExceeded:
+                raise
+            except Exception as e:  # one bad drawing shouldn't stop the rest
+                log.warning("kanji art %s failed: %s", ch, e)
+                await job_log("kanji_art_failed", kanji=ch, error=str(e)[:300])
+    await job_log("kanji_art", kanji="".join(chars), drawn=drawn)
+    return drawn
+
+
 def lesson_audio_texts(exercises: list[dict[str, Any]], lang: str) -> list[str]:
     texts: list[str] = []
     for ex in exercises:
@@ -284,12 +318,16 @@ async def run_pregenerate(user_id: int, lang: str) -> list[int]:
             return []
         course = await course_map(db, user_id, enrolment)
         ids = upcoming_lessons(course, get_settings().pregenerate_ahead)
+        ahead = upcoming_lessons(course, get_settings().pregenerate_ahead, include_ready=True)
         if ids:
             await db.execute(update(Lesson).where(Lesson.id.in_(ids), Lesson.status == "pending")
                              .values(status="queued"))
             await db.commit()
     for lid in ids:
         await enqueue("generate_lesson", lid, job_id=f"lesson-{lid}")
+    if lang == "ja":  # kanji pictures for the same few lessons ahead (when drawing is switched on)
+        for lid in ahead:
+            await queue_lesson_art(lid)
     return ids
 
 

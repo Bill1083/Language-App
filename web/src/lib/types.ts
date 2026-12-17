@@ -23,6 +23,7 @@ export type UserSettings = {
   video_autopause: boolean;
   reels_difficulty: ReelsDifficulty;
   saved_words_per_day: number;
+  kanji_animations: boolean;
 };
 
 export type ReelsDifficulty = "easier" | "level" | "harder" | "challenge";

@@ -220,12 +220,13 @@ class AIService:
 
     # ------------------------------------------------------------------ LLM
 
-    async def _complete(self, task: str, kind: str, **kwargs) -> LLMResult:
+    async def _complete(self, task: str, kind: str, method: str = "complete", backup: bool = True,
+                        **kwargs) -> LLMResult:
         await self.check_budget()
         cfg = await self.config()
         llm = llm_for(cfg)
         await sync_overloaded(cfg.llm_provider, cfg.llm_models[kind])
-        models = model_order(cfg, kind)
+        models = model_order(cfg, kind) if backup else [cfg.llm_models[kind]] * 2
         self.failures = []
         error: ProviderError | None = None
         for i, model in enumerate(models):
@@ -234,7 +235,7 @@ class AIService:
             started = time.monotonic()
             limit = COMPLETE_TIMEOUTS.get(kind, 60.0)
             try:
-                result = await asyncio.wait_for(llm.complete(model=model, **kwargs), limit)
+                result = await asyncio.wait_for(getattr(llm, method)(model=model, **kwargs), limit)
             except TimeoutError:
                 error = ProviderError(f"{llm.name} didn't answer within {limit:.0f} s", retryable=True, status=504)
             except ProviderError as e:
@@ -259,6 +260,16 @@ class AIService:
             log.warning("%s failed on %s (%s)", task, model, error)
         raise error  # type: ignore[misc]
 
+    async def look_json(self, task: str, kind: str, schema: type[T], *, image: bytes, mime: str, prompt: str,
+                        system: str | None = None) -> T:
+        """Ask the model about a picture (Gemini only; other providers raise ProviderError)."""
+        result = await self._complete(task, kind, method="complete_audio", prompt=prompt, audio=image, mime=mime,
+                                      json_mode=True, system=system, thinking="low")
+        try:
+            return schema.model_validate(extract_json(result.text))
+        except (ValueError, ValidationError) as e:
+            raise ProviderError(f"Model returned invalid JSON for {task}: {e}") from None
+
     async def llm_result(self, task: str, kind: str, *, system: str, messages: list[ChatMessage],
                          temperature: float = 0.7, max_tokens: int = 800, thinking: str | None = "low") -> LLMResult:
         return await self._complete(task, kind, messages=messages, system=system, temperature=temperature,
@@ -271,11 +282,13 @@ class AIService:
         return result.text.strip()
 
     async def llm_json(self, task: str, kind: str, schema: type[T], *, system: str, messages: list[ChatMessage],
-                       temperature: float = 0.4, max_tokens: int = 2048, thinking: str | None = "low") -> T:
+                       temperature: float = 0.4, max_tokens: int = 2048, thinking: str | None = "low",
+                       backup: bool = True, streamed: bool = False) -> T:
         msgs = list(messages)
         last_error: Exception | None = None
         for _ in range(2):
-            result = await self._complete(task, kind, messages=msgs, system=system, json_mode=True,
+            result = await self._complete(task, kind, method="complete_streamed" if streamed else "complete",
+                                          backup=backup, messages=msgs, system=system, json_mode=True,
                                           temperature=temperature, max_tokens=max_tokens, thinking=thinking)
             try:
                 return schema.model_validate(extract_json(result.text))

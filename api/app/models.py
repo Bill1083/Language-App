@@ -215,6 +215,12 @@ class Kanji(Base):
     freq: Mapped[int | None] = mapped_column(Integer)
     parts: Mapped[list[str]] = mapped_column(JSONB, default=list)
     hook: Mapped[str | None] = mapped_column(Text)
+    # Animated picture of the hook, drawn on the kanji's own strokes (services/kanji_art.py)
+    art_svg: Mapped[str | None] = mapped_column(Text)
+    art_status: Mapped[str] = mapped_column(String(12), default="none", server_default="none")  # none|drawing|ready|failed
+    art_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    art_score: Mapped[int | None] = mapped_column(Integer)  # 1–5: how clearly the picture reads (AI check)
+    art_note: Mapped[str | None] = mapped_column(Text)  # the concept drawn and what the check saw
 
 
 class VocabItem(Base):

@@ -30,6 +30,7 @@ DEFAULT_USER_SETTINGS: dict[str, Any] = {
     "video_subtitles": "full", "video_autopause": False,  # Watch: subtitle level and pause after each line
     "reels_difficulty": "level",  # Reels: easier | level | harder | challenge
     "saved_words_per_day": 3,  # new review cards a day from words saved in videos, reels and chats
+    "kanji_animations": True,  # draw new kanji stroke by stroke, then their animated memory-hook scene
 }
 
 

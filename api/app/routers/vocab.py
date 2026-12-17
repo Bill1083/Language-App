@@ -2,18 +2,20 @@ import hashlib
 import json
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 
 from ..config import get_settings
 from ..deps import CurrentUser, Db, rate_limit
-from ..models import Lesson, LessonProgress, Level, Unit, UserVocab, VocabItem
+from ..models import Kanji, Lesson, LessonProgress, Level, Unit, UserVocab, VocabItem
 from ..providers.base import ChatMessage
 from ..redis_client import get_redis
 from ..services.ai import AIService
 from ..services.conversation import LookupResult, lookup_system
+from ..services.jobs import enqueue
+from ..services.kanji_art import auto_draw, scene_document, stroke_paths
 from ..services.srs import has_kanji, known_kanji_chars, learn_vocab
 from ..services.text import strip_ruby
 
@@ -161,3 +163,36 @@ async def known_kanji(lang: str, user: CurrentUser, db: Db) -> dict[str, Any]:
     met = sorted({ch for lemma in lemmas for ch in lemma if has_kanji(ch)})
     known = await known_kanji_chars(db, user.id)
     return {"kanji": "".join(known), "count": len(known), "met": "".join(met), "met_count": len(met)}
+
+
+def scene_url(k: Kanji) -> str | None:
+    if not k.art_svg:
+        return None
+    return f"/api/v1/kanji/ja/{k.char}/scene.svg?v={k.art_version}"
+
+
+@router.get("/kanji/{lang}/{char}/art")
+async def kanji_art(lang: str, char: str, user: CurrentUser, db: Db) -> dict[str, Any]:
+    """Stroke order and the animated hook scene for one kanji. A missing scene is
+    queued for drawing (when automatic drawing is on); strokes work meanwhile."""
+    if lang != "ja" or len(char) != 1:
+        raise HTTPException(404, "No kanji art")
+    k = await db.get(Kanji, char)
+    strokes = stroke_paths(char)
+    if k is None or not strokes:
+        return {"char": char, "strokes": strokes, "status": "none", "scene": None}
+    if k.art_status == "none" and await auto_draw(db):
+        await enqueue("kanji_art", [char], job_id=f"kanji-art-{ord(char)}")
+    return {"char": char, "strokes": strokes, "status": k.art_status, "scene": scene_url(k)}
+
+
+@router.get("/kanji/{lang}/{char}/scene.svg")
+async def kanji_scene(lang: str, char: str, user: CurrentUser, db: Db, still: bool = False) -> Response:
+    k = await db.get(Kanji, char) if lang == "ja" and len(char) == 1 else None
+    if k is None or not k.art_svg:
+        raise HTTPException(404, "No scene yet")
+    return Response(scene_document(k.art_svg, still=still), media_type="image/svg+xml", headers={
+        "Cache-Control": "private, max-age=31536000, immutable",
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+        "X-Content-Type-Options": "nosniff",
+    })

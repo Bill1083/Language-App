@@ -8,6 +8,7 @@ import { toast } from "sonner";
 
 import { ChartCard, SimpleBars } from "@/components/charts";
 import { Flag as LangFlag } from "@/components/flag";
+import { KanjiStage } from "@/components/kanji-stage";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/overlay";
 import { Badge, Card, EmptyState, Input, Label, Select, Skeleton, Switch, Tabs, TabsContent, TabsList, TabsTrigger, Textarea } from "@/components/ui/primitives";
@@ -463,6 +464,125 @@ function JapaneseCheck({ onOpen }: { onOpen: (id: number) => void }) {
   );
 }
 
+type ArtItem = { char: string; cefr: string; reached: boolean; meaning: string; status: string; hook: string | null; has_strokes: boolean; scene: string | null; score: number | null; note: string | null };
+type ArtOverview = { auto: boolean; counts: Record<string, number>; items: ArtItem[]; total: number; spent: number; per_kanji: number | null; todo: number; todo_reached: number };
+
+const ART_TONE: Record<string, "success" | "warning" | "danger" | "neutral"> = { ready: "success", drawing: "warning", failed: "danger", none: "neutral" };
+
+function KanjiArtPanel() {
+  const qc = useQueryClient();
+  const [open, setOpen] = React.useState<ArtItem | null>(null);
+  const [search, setSearch] = React.useState("");
+  const [feedback, setFeedback] = React.useState("");
+  const { data } = useQuery({
+    queryKey: ["admin", "kanji-art"],
+    queryFn: () => get<ArtOverview>("/admin/kanji-art"),
+    refetchInterval: (q) => (q.state.data?.counts.drawing ? 6000 : false),
+  });
+  const refresh = () => { void qc.invalidateQueries({ queryKey: ["admin", "kanji-art"] }); void qc.invalidateQueries({ queryKey: ["kanji-art"] }); };
+  const auto = useMutation({ mutationFn: (on: boolean) => post("/admin/kanji-art/auto", { on }), onSuccess: refresh, onError: (e) => toast.error(errorMessage(e)) });
+  const draw = useMutation({
+    mutationFn: (body: { chars?: string[]; force?: boolean; feedback?: string }) => post<{ queued: number }>("/admin/kanji-art/draw", body),
+    onSuccess: (r) => { toast.success(r.queued ? `Drawing ${r.queued} kanji in the background` : "Nothing to draw"); refresh(); },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  const per = data?.per_kanji;
+  const levels = data ? [...new Set(data.items.map((i) => i.cefr))] : [];
+  const q = search.trim().toLowerCase();
+  const wordMatch = (meaning: string) => meaning.toLowerCase().split(/[^a-z']+/).some((w) => w === q || (q.length > 3 && w.startsWith(q)));
+  const found = q && data ? data.items.filter((i) => search.includes(i.char) || wordMatch(i.meaning)) : null;
+  const openItem = (i: ArtItem) => { setFeedback(""); setOpen(i); };
+  const tile = (i: ArtItem) => (
+    <button key={i.char} type="button" onClick={() => openItem(i)} title={i.meaning}
+      className="relative aspect-square overflow-hidden rounded-xl border bg-[#F6EFE1] text-[#2E2B33]">
+      {i.scene
+        // eslint-disable-next-line @next/next/no-img-element
+        ? <img src={`${i.scene}&still=1`} alt={i.char} className="absolute inset-0 size-full" loading="lazy" />
+        : <span className="font-jp text-3xl" lang="ja">{i.char}</span>}
+      <span className={cn("absolute right-1 top-1 size-2 rounded-full",
+        i.status === "ready" && i.score != null && i.score < 4 ? "bg-warning"
+          : { ready: "bg-success", drawing: "bg-warning animate-pulse", failed: "bg-danger", none: "bg-muted-foreground/40" }[i.status])} />
+    </button>
+  );
+  return (
+    <Card className="space-y-3 p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="min-w-0 basis-full sm:basis-0 sm:flex-1">
+          <p className="font-bold">Kanji pictures</p>
+          <p className="text-sm text-muted-foreground">
+            {data ? `${data.counts.ready ?? 0} of ${data.total} drawn` : "Loading…"}
+            {!!data?.counts.drawing && ` · ${data.counts.drawing} drawing…`}
+            {!!data?.counts.failed && ` · ${data.counts.failed} failed`}
+          </p>
+        </div>
+        <label className="flex items-center gap-2 text-sm font-semibold" htmlFor="art-auto">
+          Draw automatically
+          <Switch id="art-auto" checked={!!data?.auto} onCheckedChange={(c) => auto.mutate(c)} />
+        </label>
+        <Button size="sm" disabled={!data?.todo_reached} loading={draw.isPending} onClick={() => draw.mutate({})}><Wand /> Draw missing</Button>
+      </div>
+      {data && (
+        <p className="text-xs text-muted-foreground">
+          Spent ${data.spent.toFixed(2)} so far{per ? ` · about $${per.toFixed(3)} a kanji` : ""}.
+          {per ? ` Drawing the ${data.todo_reached} reached kanji still missing ≈ $${(per * data.todo_reached).toFixed(2)}; all ${data.todo} remaining course kanji ≈ $${(per * data.todo).toFixed(2)}.` : ""}
+          {" "}With automatic drawing on, pictures are drawn for the next few lessons on each learner&apos;s path (the same
+          lessons that are prepared ahead), plus any kanji someone reviews without one. Each picture is checked for
+          how clearly it reads and how well it lines up with the kanji, and redrawn if either is weak; an amber dot means it&apos;s still below 4/5. Tap a kanji to watch it or redraw it.
+        </p>
+      )}
+      <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Find a kanji: 月 or moon" aria-label="Find a kanji" />
+      {found ? (
+        found.length ? (
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(4.5rem,1fr))] gap-2">{found.slice(0, 60).map(tile)}</div>
+        ) : <p className="text-sm text-muted-foreground">No kanji in the course matches “{search}”.</p>
+      ) : levels.map((cefr) => {
+        const items = data!.items.filter((i) => i.cefr === cefr);
+        return (
+          <details key={cefr} className="rounded-xl border">
+            <summary className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm font-semibold">
+              <Badge>{cefr}</Badge> {items.filter((i) => i.status === "ready").length} / {items.length} drawn
+            </summary>
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(4.5rem,1fr))] gap-2 p-3">{items.map(tile)}</div>
+          </details>
+        );
+      })}
+      <Dialog open={!!open} onOpenChange={(o) => !o && setOpen(null)}>
+        <DialogContent className="max-w-sm" title={open ? `${open.char} · ${open.cefr}` : "Kanji"}>
+          {open && (
+            <div className="flex flex-col items-center gap-3 text-center">
+              <KanjiStage key={`${open.char}-${open.scene}`} char={open.char} className="w-64" />
+              <p className="text-xl font-black">{open.meaning}</p>
+              {open.hook && <p className="text-sm text-muted-foreground">{open.hook}</p>}
+              {open.note && (
+                <p className="text-xs text-muted-foreground">
+                  {open.score != null && <span className={cn("font-semibold", open.score < 4 ? "text-warning" : "text-success")}>Score {open.score}/5 · </span>}
+                  {open.note}
+                </p>
+              )}
+              <Textarea
+                value={feedback}
+                onChange={(e) => setFeedback(e.target.value)}
+                maxLength={500}
+                rows={3}
+                className="text-left"
+                aria-label="What should change?"
+                placeholder={open.scene ? "What should change? e.g. make the right side a fisherman holding a net" : "Optional: what should the picture show?"}
+              />
+              <div className="flex items-center gap-2">
+                <Badge tone={ART_TONE[open.status] ?? "neutral"}>{open.status}</Badge>
+                <Button size="sm" variant={feedback.trim() ? "default" : "outline"} loading={draw.isPending}
+                  onClick={() => { draw.mutate({ chars: [open.char], force: true, feedback: feedback.trim() || undefined }); setOpen(null); }}>
+                  <RefreshCw /> {feedback.trim() ? "Redraw with this" : open.scene ? "Redraw" : "Draw"}
+                </Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+    </Card>
+  );
+}
+
 function ContentTab() {
   const qc = useQueryClient();
   const [lang, setLang] = React.useState<string>("fr");
@@ -492,6 +612,7 @@ function ContentTab() {
         <Button variant="outline" size="sm" className="ml-auto" loading={placement.isPending} onClick={() => placement.mutate()}><RefreshCw /> Placement bank</Button>
       </div>
       {lang === "ja" && <JapaneseCheck onOpen={setEditing} />}
+      {lang === "ja" && <KanjiArtPanel />}
       {!data ? <Skeleton className="h-96" /> : data.levels.map((lv) => (
         <details key={lv.cefr} className="rounded-2xl border bg-card" open={lv.cefr === "A1"}>
           <summary className="flex cursor-pointer items-center justify-between gap-3 px-4 py-3 font-bold">

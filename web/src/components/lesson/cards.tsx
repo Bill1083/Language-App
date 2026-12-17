@@ -3,6 +3,7 @@
 import * as React from "react";
 
 import { AudioButton } from "@/components/audio-button";
+import { KanjiStage } from "@/components/kanji-stage";
 import { RubyText } from "@/components/ruby-text";
 import { Badge } from "@/components/ui/primitives";
 import { GenderBadge } from "@/components/word-popover";
@@ -233,9 +234,7 @@ export function KanjiCard({ ex }: { ex: Exercise }) {
   return (
     <div className="flex flex-col items-center text-center">
       <p className="text-sm font-bold uppercase tracking-wider text-primary">New kanji</p>
-      <div className="mt-6 flex size-40 items-center justify-center rounded-[2rem] border-2 bg-card font-jp text-[100px] leading-none shadow-sm sm:size-44 sm:text-[110px]" lang="ja">
-        {ex.char}
-      </div>
+      <KanjiStage char={ex.char} className="mt-6 w-60 sm:w-64" label={`${ex.char}: ${(ex.meanings ?? []).slice(0, 2).join(", ")}`} />
       <p className="mt-5 text-3xl font-black tracking-tight">{(ex.meanings ?? []).slice(0, 2).join(", ")}</p>
       {ex.hook && <p className="mt-2 max-w-sm text-[16px] text-muted-foreground">{ex.hook}</p>}
       {ex.parts?.length > 0 && (
@@ -264,9 +263,9 @@ export function KanjiMoreCard({ ex }: { ex: Exercise }) {
         You&apos;ll see these in the words ahead. Each one gets its own review card once you finish the lesson.
       </p>
       <div className="mt-6 grid w-full max-w-sm grid-cols-3 gap-2.5">
-        {items.map((k) => (
-          <div key={k.char} className="rounded-2xl border bg-card px-2 py-3">
-            <p className="font-jp text-4xl leading-tight" lang="ja">{k.char}</p>
+        {items.map((k, i) => (
+          <div key={k.char} className="flex flex-col items-center rounded-2xl border bg-card px-2 py-3">
+            <KanjiStage char={k.char} mode="strokes" delay={i * 350} className="w-16" />
             <p className="mt-1 text-sm font-semibold leading-tight">{k.meaning}</p>
             {k.word && (
               <p className="mt-1.5 text-sm" lang="ja"><RubyText text={k.word.word} lang="ja" showRomaji={false} /></p>

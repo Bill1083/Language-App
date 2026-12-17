@@ -10,6 +10,7 @@ import { AudioButton } from "@/components/audio-button";
 import { KanjiWords } from "@/components/lesson/cards";
 import { RubyText } from "@/components/ruby-text";
 import { TargetInput } from "@/components/target-input";
+import { KanjiStage } from "@/components/kanji-stage";
 import { Button } from "@/components/ui/button";
 import { Badge, Card, Kbd, Progress, Skeleton } from "@/components/ui/primitives";
 import { GenderBadge } from "@/components/word-popover";
@@ -279,6 +280,7 @@ function Session() {
               {symbol && item!.hint && <p className="text-sm text-muted-foreground">{item!.hint}</p>}
               {kanji && (
                 <div className="flex flex-col items-start gap-2">
+                  <KanjiStage char={item!.prompt} autoPlay={false} className="w-44" />
                   {!!item!.readings?.length && (
                     <p className="font-jp text-sm" lang="ja">{item!.readings.join("・")}</p>
                   )}

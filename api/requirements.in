@@ -16,3 +16,4 @@ pyyaml
 python-multipart
 google-auth
 pywebpush
+resvg-py  # renders kanji scenes to PNG so the AI can check they read clearly

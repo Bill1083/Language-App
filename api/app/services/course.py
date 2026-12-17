@@ -131,8 +131,9 @@ def lesson_unlocked(course: dict[str, Any], lesson_id: int) -> bool:
     return False
 
 
-def upcoming_lessons(course: dict[str, Any], n: int) -> list[int]:
-    """The next n lessons on the learner's path that still need content — for pre-generation."""
+def upcoming_lessons(course: dict[str, Any], n: int, include_ready: bool = False) -> list[int]:
+    """The next n lessons on the learner's path that still need content — for pre-generation
+    (or, with `include_ready`, simply the next n lessons)."""
     ids: list[int] = []
     seen_next = course.get("next_lesson") is None
     for lv in course["levels"]:
@@ -143,7 +144,7 @@ def upcoming_lessons(course: dict[str, Any], n: int) -> list[int]:
                 if course.get("next_lesson") and le["id"] == course["next_lesson"]["id"]:
                     seen_next = True
                 if seen_next and le["state"] not in ("completed", "perfect") and le["kind"] != "level_test":
-                    if not le["ready"]:
+                    if include_ready or not le["ready"]:
                         ids.append(le["id"])
                     if len(ids) >= n:
                         return ids

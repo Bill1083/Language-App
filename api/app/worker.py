@@ -47,6 +47,10 @@ async def kanji_hooks(ctx, chars: list[str]) -> int:
     return await jobs.run_kanji_hooks(chars)
 
 
+async def kanji_art(ctx, chars: list[str], force: bool = False, feedback: str | None = None) -> int:
+    return await jobs.run_kanji_art(chars, force, feedback)
+
+
 async def precache_lesson_audio(ctx, lesson_id: int) -> int:
     return await jobs.run_precache_lesson_audio(lesson_id)
 
@@ -77,7 +81,7 @@ async def startup(ctx) -> None:
 
 class WorkerSettings:
     functions = [generate_lesson, precache_lesson_audio, pregenerate, analyze_turn, summarize_conversation,
-                 kanji_hooks, func(process_video, timeout=1800),
+                 kanji_hooks, func(kanji_art, timeout=3600), func(process_video, timeout=1800),
                  func(process_video_file, timeout=3600), build_clips,
                  func(resplit_video, timeout=1800),
                  func(repair_japanese, timeout=3600)]  # long videos take a while

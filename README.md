@@ -223,3 +223,8 @@ Kanji meanings, readings, stroke counts and parts (`curriculum/kanji.json`) come
 [Electronic Dictionary Research and Development Group](https://www.edrdg.org/), used under the
 [Creative Commons Attribution-ShareAlike 4.0 licence](https://www.edrdg.org/edrdg/licence.html).
 Rebuild the file with `scripts/build_kanji_data.py`.
+
+Kanji stroke order (`curriculum/kanji_strokes.json`) comes from [KanjiVG](http://kanjivg.tagaini.net),
+copyright © 2009–2013 Ulrich Apel, used under the
+[Creative Commons Attribution-ShareAlike 3.0 licence](https://creativecommons.org/licenses/by-sa/3.0/).
+Rebuild the file with `scripts/build_kanji_strokes.py`.

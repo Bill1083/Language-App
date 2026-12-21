@@ -223,7 +223,10 @@ export default function WatchVideoPage() {
     setOnPicture(on);
     try { localStorage.setItem("parlo.subs-on-video", on ? "1" : "0"); } catch { /* not remembered */ }
   };
-  const stopAt = React.useRef<number | null>(null); // pause-after-each-line target
+  const stopAt = React.useRef<{ i: number; at: number } | null>(null); // pause-after-each-line target
+  const stopTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const rate = React.useRef(1);
+  const [held, setHeld] = React.useState<number | null>(null); // the line we paused after: keep showing it
   const transcript = React.useRef<HTMLDivElement>(null);
   const userScrolledAt = React.useRef(0);
 
@@ -231,9 +234,22 @@ export default function WatchVideoPage() {
   const lang = (video?.language ?? "ja") as Lang;
   const mode: Mode = lang !== "ja" && me?.settings.video_subtitles === "kana" ? "full" : (me?.settings.video_subtitles ?? "full");
   const autopause = !!me?.settings.video_autopause;
-  const current = lineAt(lines, ms);
+  const playhead = lineAt(lines, ms);
+  // after pausing at the end of a line, that line stays up (not the next one the playhead touched)
+  const current = held ?? playhead;
   const line = current >= 0 ? lines[current] : undefined;
-  const showing = line && ms <= line.end + 1500 ? line : undefined; // keep a line up briefly, then clear
+  const showing = line && (held !== null || ms <= line.end + 1500) ? line : undefined; // keep a line up briefly, then clear
+
+  // where to stop after line i: just after its last word, but before the next line begins
+  const stopFor = React.useCallback((i: number) => {
+    const end = lines[i].end;
+    const next = lines[i + 1];
+    return { i, at: next ? Math.max(end - 30, Math.min(end + 150, next.start - 30)) : end + 150 };
+  }, [lines]);
+  const cancelStop = () => {
+    if (stopTimer.current) clearTimeout(stopTimer.current);
+    stopTimer.current = null;
+  };
 
   // follow the playhead
   React.useEffect(() => {
@@ -241,20 +257,28 @@ export default function WatchVideoPage() {
     const t = setInterval(() => {
       const now = Math.round((player.current?.getCurrentTime() ?? 0) * 1000);
       setMs(now);
-      if (stopAt.current !== null && now >= stopAt.current - 60) {
+      const stop = stopAt.current;
+      if (stop === null || stopTimer.current) return;
+      // the ticker is too coarse to stop on time: when the end is near, time the pause exactly
+      const left = (stop.at - now) / rate.current;
+      if (left > 300) return;
+      stopTimer.current = setTimeout(() => {
+        stopTimer.current = null;
+        if (stopAt.current !== stop) return;
         stopAt.current = null;
         player.current?.pauseVideo();
-      }
-    }, 150);
-    return () => clearInterval(t);
+        setHeld(stop.i);
+      }, Math.max(0, left));
+    }, 100);
+    return () => { clearInterval(t); cancelStop(); };
   }, [playing]);
 
   // pause after each line: arm when a new line starts
   React.useEffect(() => {
-    if (autopause && playing && line) stopAt.current = line.end;
+    if (autopause && playing && playhead >= 0 && stopAt.current?.i !== playhead) stopAt.current = stopFor(playhead);
     if (!autopause) stopAt.current = null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current, autopause]);
+  }, [playhead, autopause]);
 
   // remember where you got to
   const save = React.useCallback(() => {
@@ -275,14 +299,17 @@ export default function WatchVideoPage() {
     box.scrollTo({ top: el.offsetTop - box.clientHeight / 3, behavior: "smooth" });
   }, [current]);
 
-  const seekLine = React.useCallback((i: number) => {
-    const target = lines[Math.max(0, Math.min(lines.length - 1, i))];
+  const seekLine = React.useCallback((want: number) => {
+    const i = Math.max(0, Math.min(lines.length - 1, want));
+    const target = lines[i];
     if (!target || !player.current) return;
+    cancelStop();
+    setHeld(null);
     player.current.seekTo(Math.max(0, target.start / 1000 - 0.15), true);
     setMs(target.start);
-    stopAt.current = autopause ? target.end : null;
+    stopAt.current = autopause ? stopFor(i) : null;
     player.current.playVideo();
-  }, [lines, autopause]);
+  }, [lines, autopause, stopFor]);
 
   const toggle = React.useCallback(() => {
     if (!player.current) return;
@@ -325,9 +352,9 @@ export default function WatchVideoPage() {
       <div className="sticky top-0 z-10 sm:static">
         {video.file_url && (
           <FilePlayer src={video.file_url} poster={video.poster} startS={video.position_ms / 1000}
-            fullscreen={fullscreen} onFullscreen={setFullscreen} onSeek={setMs}
+            fullscreen={fullscreen} onFullscreen={setFullscreen} onSeek={(m) => { setMs(m); setHeld(null); }}
             onReady={(p) => { player.current = p; setReady(true); }}
-            onState={(s) => { setPlaying(s === PLAYING); if (s === ENDED) setEnded(true); }}
+            onState={(s) => { setPlaying(s === PLAYING); if (s === PLAYING) setHeld(null); if (s === ENDED) setEnded(true); }}
             overlay={(onPicture || fullscreen) && showing ? (
               <div lang={lang}>
                 <p className="text-[17px] font-semibold leading-snug sm:text-[1.15em]">
@@ -342,7 +369,7 @@ export default function WatchVideoPage() {
         {video.youtube_id && (
           <YouTubePlayer youtubeId={video.youtube_id} startS={video.position_ms / 1000}
             onReady={(p) => { player.current = p; setReady(true); }}
-            onState={(s) => { setPlaying(s === PLAYING); if (s === ENDED) setEnded(true); }} />
+            onState={(s) => { setPlaying(s === PLAYING); if (s === PLAYING) setHeld(null); if (s === ENDED) setEnded(true); }} />
         )}
       </div>
 
@@ -373,7 +400,7 @@ export default function WatchVideoPage() {
             </Button>
             <Button variant="ghost" size="icon-lg" aria-label="Next line" disabled={!ready} onClick={() => seekLine(current + 1)}><SkipForward /></Button>
             <Button variant={slow ? "soft" : "ghost"} size="icon-lg" aria-label="Slower" aria-pressed={slow} disabled={!ready}
-              onClick={() => { player.current?.setPlaybackRate(slow ? 1 : 0.75); setSlow(!slow); }}>
+              onClick={() => { rate.current = slow ? 1 : 0.75; player.current?.setPlaybackRate(rate.current); setSlow(!slow); }}>
               <span className="text-sm font-bold">{slow ? "0.75×" : "1×"}</span>
             </Button>
           </div>

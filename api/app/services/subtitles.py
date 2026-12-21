@@ -133,12 +133,16 @@ def parse(data: bytes, filename: str = "") -> list[Cue]:
 
 # ---------------------------------------------------------------- one sentence per line
 
-LINES_VERSION = 1  # bump when splitting changes: existing videos are re-split and re-prepared
-MAX_CHARS = {"ja": 24}  # longer lines are split at a comma; other languages: DEFAULT_MAX_CHARS
-DEFAULT_MAX_CHARS = 80
+LINES_VERSION = 2  # bump when splitting changes: existing videos are re-split and re-prepared
+# Short enough for a beginner to read in one go: about one breath of speech.
+MAX_CHARS = {"ja": 16}  # longer lines are split at a comma or space, then after a particle
+DEFAULT_MAX_CHARS = 45  # about 6–9 words
 MIN_PIECE = 4  # never leave a scrap like 「ね。」 on its own
 _ENDS = re.compile(r"[。！？!?…]+[」』）)\"']*|(?<=[a-zà-ÿ\d])[.]+[\"')]*(?=\s)", re.I)
-_COMMAS = re.compile(r"[、，,；;：:]")
+_COMMAS = re.compile(r"[、，,；;：:　]|\s[-–—]\s")
+# Japanese without commas: a particle (or て-form) right before a kanji or katakana word is a
+# natural place to breathe, e.g. 私は|学校に|行きます. Never cuts inside a word written in kana.
+_JA_BREAK = re.compile(r"(?:から|けど|ので|のに|は|が|を|に|で|と|も|へ|て|ね|よ)(?=[一-鿿ァ-ヿ々])")
 
 
 def _sentences(text: str) -> list[str]:
@@ -154,9 +158,14 @@ def _shorten(text: str, limit: int) -> list[str]:
     """Split an over-long sentence at the comma nearest its middle (repeatedly)."""
     if len(text) <= limit:
         return [text]
-    cuts = [m.end() for m in _COMMAS.finditer(text) if MIN_PIECE <= m.end() <= len(text) - MIN_PIECE]
+    def fit(ends: list[int]) -> list[int]:
+        return [e for e in ends if MIN_PIECE <= e <= len(text) - MIN_PIECE]
+
+    cuts = fit([m.end() for m in _COMMAS.finditer(text)])
     if not cuts and " " in text.strip():
-        cuts = [m.end() for m in re.finditer(r"\s+", text) if MIN_PIECE <= m.end() <= len(text) - MIN_PIECE]
+        cuts = fit([m.end() for m in re.finditer(r"\s+", text)])
+    if not cuts:
+        cuts = fit([m.end() for m in _JA_BREAK.finditer(text)])
     if not cuts:
         return [text]
     cut = min(cuts, key=lambda c: abs(c - len(text) / 2))
@@ -170,6 +179,29 @@ def _merge_scraps(parts: list[str]) -> list[str]:
             out[-1] = f"{out[-1]}{'' if re.search(r'[぀-ヿ一-鿿]', p) else ' '}{p}".strip()
         else:
             out.append(p)
+    return out
+
+
+def snap_to_pauses(cues: list[Cue], silences: list[tuple[int, int]], reach: int = 700) -> list[Cue]:
+    """Move each line's edges onto the nearest pause in the speech (ms), so a line ends when
+    the speaker stops rather than when the subtitle file (or a transcription guess) says.
+    "Pause after each line" then stops between phrases instead of mid-word."""
+    if not silences:
+        return cues
+    out = [Cue(c.start_ms, c.end_ms, c.text) for c in cues]
+    for i, cue in enumerate(out):
+        nxt = out[i + 1] if i + 1 < len(out) else None
+        limit = nxt.end_ms - 300 if nxt else cue.end_ms + reach  # never swallow the next line
+        # a pause a little before the end (the file runs long) or up to `reach` after it (it cuts off early)
+        near = [s for s in silences
+                if cue.start_ms + 300 < s[0] < limit and -350 <= s[0] - cue.end_ms <= reach]
+        if not near:
+            continue
+        gap = min(near, key=lambda s: abs(s[0] - cue.end_ms))
+        cue.end_ms = gap[0] + 120  # a breath after the last sound
+        if nxt is not None:
+            # the next line starts when the speaker starts again
+            nxt.start_ms = max(cue.end_ms, gap[1] - 120) if nxt.start_ms <= gap[1] else max(nxt.start_ms, cue.end_ms)
     return out
 
 
@@ -208,4 +240,4 @@ def split_cues(cues: list[Cue], lang: str, silences: list[tuple[int, int]] | Non
                 end = nxt = start + 400
             out.append(Cue(start, end, part))
             start = nxt
-    return out
+    return snap_to_pauses(out, silences)

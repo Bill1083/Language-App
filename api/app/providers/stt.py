@@ -26,8 +26,10 @@ the speaker mispronounced, in English>"], "feedback": <feedback object as descri
 
 SEGMENTS_PROMPT = """Transcribe the {language} speech in this audio clip as subtitles.
 - Write exactly what is said, in {language}{script_note}. Do not translate or summarise.
-- One segment per sentence. Start a new segment whenever the speaker changes or stops talking, and keep
-  each one short — under about 5 seconds.
+- One segment per short phrase: start a new segment at the end of each sentence, whenever the speaker
+  changes or pauses, and at a natural break in a long sentence. Keep each one short — under about
+  4 seconds and about {max_len}.
+- A segment ends when its last word has been spoken, not when the next one starts.
 - start and end are seconds from the start of THIS clip, as precisely as you can.
 - Leave out music, sound effects and silence. If nobody speaks, return no segments.
 Return JSON: {{"segments": [{{"start": 0.0, "end": 2.4, "text": "..."}}]}}"""
@@ -88,7 +90,8 @@ class GeminiSTT(STTProvider):
         return STTResult(text=text, provider=self.name, model=self.model, audio_seconds=duration_s, usage=result.usage)
 
     async def transcribe_segments(self, audio, mime, lang):
-        prompt = SEGMENTS_PROMPT.format(language=LANG_NAMES.get(lang, lang), script_note=_script_note(lang))
+        prompt = SEGMENTS_PROMPT.format(language=LANG_NAMES.get(lang, lang), script_note=_script_note(lang),
+                                        max_len="16 characters" if lang == "ja" else "8 words")
         result = await self._llm().complete_audio(model=self.model, prompt=prompt, audio=audio, mime=mime,
                                                   json_mode=True, thinking="minimal")
         data = extract_json(result.text) if result.text.strip() else {}

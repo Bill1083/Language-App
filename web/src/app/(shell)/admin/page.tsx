@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, Copy, Flag, Play, RefreshCw, Server, Settings2, Trash, Users, Wand } from "lucide-react";
+import { Activity, Copy, Flag, KeyRound, Play, RefreshCw, Server, Settings2, Trash, Users, Wand } from "lucide-react";
 import Link from "next/link";
 import * as React from "react";
 import { toast } from "sonner";
@@ -696,6 +696,20 @@ function UsersTab() {
   const patchUser = useMutation({ mutationFn: ({ id, body }: { id: number; body: object }) => patch(`/admin/users/${id}`, body), onSuccess: invalidate, onError: (e) => toast.error(errorMessage(e)) });
   const removeUser = useMutation({ mutationFn: (id: number) => del(`/admin/users/${id}`), onSuccess: invalidate, onError: (e) => toast.error(errorMessage(e)) });
   const revoke = useMutation({ mutationFn: (id: number) => del(`/admin/invites/${id}`), onSuccess: invalidate });
+  const [reset, setReset] = React.useState<{ email: string; url: string } | null>(null);
+  const resetLink = useMutation({
+    mutationFn: (u: { id: number; email: string }) => post<{ url: string }>(`/admin/users/${u.id}/reset-link`),
+    onSuccess: (r, u) => setReset({ email: u.email, url: `${window.location.origin}${r.url}` }),
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  const copyReset = async () => {
+    try {
+      await navigator.clipboard.writeText(reset!.url);
+      toast.success("Copied");
+    } catch {
+      toast.error("Couldn't copy. Select the link and copy it yourself.");
+    }
+  };
   return (
     <div className="space-y-4">
       <Card className="p-5">
@@ -740,6 +754,7 @@ function UsersTab() {
                 <Button size="sm" variant="outline" className="h-10" onClick={() => patchUser.mutate({ id: u.id, body: { role: u.role === "admin" ? "user" : "admin" } })}>{u.role === "admin" ? "Make user" : "Make admin"}</Button>
                 <Button size="sm" variant="outline" className="h-10" onClick={() => patchUser.mutate({ id: u.id, body: { is_active: !u.is_active } })}>{u.is_active ? "Disable" : "Enable"}</Button>
                 <Button size="icon-sm" variant="outline" className="size-10 text-danger" aria-label={`Delete ${u.email}`} onClick={() => confirm(`Delete ${u.email} and all their data?`) && removeUser.mutate(u.id)}><Trash /></Button>
+                {u.is_active && <Button size="sm" variant="outline" className="col-span-3 h-10" disabled={resetLink.isPending} onClick={() => resetLink.mutate(u)}><KeyRound /> Reset password</Button>}
               </div>
             )}
           </Card>
@@ -758,6 +773,7 @@ function UsersTab() {
                 <td className="px-3 py-2 text-right">
                   {u.id !== me?.id && (
                     <div className="flex justify-end gap-1">
+                      {u.is_active && <Button size="sm" variant="ghost" disabled={resetLink.isPending} onClick={() => resetLink.mutate(u)}>Reset password</Button>}
                       <Button size="sm" variant="ghost" onClick={() => patchUser.mutate({ id: u.id, body: { role: u.role === "admin" ? "user" : "admin" } })}>{u.role === "admin" ? "Make user" : "Make admin"}</Button>
                       <Button size="sm" variant="ghost" onClick={() => patchUser.mutate({ id: u.id, body: { is_active: !u.is_active } })}>{u.is_active ? "Disable" : "Enable"}</Button>
                       <Button size="icon-sm" variant="ghost" aria-label="Delete user" onClick={() => confirm(`Delete ${u.email} and all their data?`) && removeUser.mutate(u.id)}><Trash /></Button>
@@ -769,6 +785,12 @@ function UsersTab() {
           </tbody>
         </table>
       </Card>
+      <Dialog open={!!reset} onOpenChange={(o) => !o && setReset(null)}>
+        <DialogContent title="Password reset link" description={`Send this to ${reset?.email ?? ""}. It works once, for 24 hours. Making a new link cancels this one.`}>
+          <p className="select-all break-all rounded-xl bg-muted p-3 font-mono text-sm">{reset?.url}</p>
+          <Button className="mt-4 w-full" onClick={() => void copyReset()}><Copy /> Copy link</Button>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

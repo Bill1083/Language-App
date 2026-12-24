@@ -31,6 +31,7 @@ docker compose up -d --build
 Open `http://127.0.0.1:7892` (or your domain once Nginx and HTTPS are set up — see
 [DEPLOYMENT.md](DEPLOYMENT.md)). **The first account you create becomes the admin.** After that,
 registration is invite-only by default: create invite links in **Admin → Users**.
+If someone forgets their password, **Reset password** on the same page makes a one-time link to send them.
 
 Everything else is automatic: on start the API waits for Postgres, runs the Alembic migrations and
 seeds the curriculum and scenarios. No manual database setup.

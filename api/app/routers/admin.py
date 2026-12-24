@@ -37,6 +37,7 @@ from ..services.ja_check import check_lesson, issues_json
 from ..services.kanji import new_kanji_by_lesson
 from ..services.kanji_art import auto_draw, set_auto_draw, stroke_paths
 from ..services.lesson_gen import generate_placement_bank, japanese_lessons, save_content, saved_content
+from ..services.password_reset import create_reset_token
 from ..services.pricing import pricing_table
 from ..services.runtime_config import OVERRIDABLE, PROVIDER_KEY_ENV, get_ai_config, mask
 
@@ -84,6 +85,16 @@ async def patch_user(user_id: int, body: UserPatch, admin: AdminUser, db: Db) ->
         u.is_active = body.is_active
     await db.commit()
     return {"ok": True}
+
+
+@router.post("/users/{user_id}/reset-link")
+async def create_reset_link(user_id: int, admin: AdminUser, db: Db) -> dict[str, str]:
+    u = await db.get(User, user_id)
+    if u is None:
+        raise HTTPException(404, "User not found")
+    if not u.is_active:
+        raise HTTPException(400, "This account is disabled. Enable it first.")
+    return {"url": f"/reset?token={await create_reset_token(u.id)}"}
 
 
 @router.delete("/users/{user_id}")

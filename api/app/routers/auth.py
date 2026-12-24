@@ -19,6 +19,7 @@ from ..security import (
     token_hash,
     verify_password,
 )
+from ..services.password_reset import cancel_reset_token, consume_reset_token
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -53,6 +54,11 @@ class LoginIn(BaseModel):
 class PasswordIn(BaseModel):
     current: str
     new: str = Field(min_length=8, max_length=200)
+
+
+class ResetIn(BaseModel):
+    token: str = Field(max_length=200)
+    password: str = Field(min_length=8, max_length=200)
 
 
 class MeUpdate(BaseModel):
@@ -133,6 +139,22 @@ async def login(body: LoginIn, request: Request, response: Response, db: Db) -> 
     return await user_json(db, user)
 
 
+@router.post("/reset")
+async def reset_password(body: ResetIn, request: Request, response: Response, db: Db) -> dict[str, Any]:
+    """Set a new password with a one-time link from Admin → Users, then sign in."""
+    await rate_limit(f"reset:{client_ip(request)}", 10)
+    user_id = await consume_reset_token(body.token)
+    user = await db.get(User, user_id) if user_id is not None else None
+    if user is None:
+        raise HTTPException(400, "This reset link is invalid or has expired. Ask the admin for a new one.")
+    if not user.is_active:
+        raise HTTPException(403, "This account has been disabled")
+    user.password_hash = hash_password(body.password)
+    await db.execute(delete(DbSession).where(DbSession.user_id == user.id))
+    await start_session(db, request, response, user)
+    return await user_json(db, user)
+
+
 @router.post("/logout")
 async def logout(request: Request, response: Response, db: Db) -> dict[str, bool]:
     token = request.cookies.get(SESSION_COOKIE)
@@ -167,6 +189,7 @@ async def change_password(body: PasswordIn, user: CurrentUser, db: Db, request: 
     current = token_hash(request.cookies.get(SESSION_COOKIE, ""))
     await db.execute(delete(DbSession).where(DbSession.user_id == user.id, DbSession.id != current))
     await db.commit()
+    await cancel_reset_token(user.id)
     return {"ok": True}
 
 
